@@ -6,19 +6,59 @@ const { JWT_SECRET, JWT_EXPIRES_IN } = require("../config/env");
 const { generateToken } = require("../utils/generateToken");
 const { cookieOptions } = require("../utils/cookieOptions");
 const { sendEmail } = require("../utils/sendEmail");
+const { syncRoleProfileForUser } = require("../utils/roleProfileSync");
+
+const normalizeRollNumber = (value) =>
+  value ? String(value).trim().toUpperCase() : null;
+const normalizeEmail = (value) =>
+  value ? String(value).trim().toLowerCase() : null;
 
 const register = async (req, res, next) => {
   try {
-    const { email, password, role, name } = req.body;
+    const { password, role, name } = req.body;
+    const email = normalizeEmail(req.body.email);
+    const effectiveRole = role || "student";
+    const studentRollNumber = normalizeRollNumber(
+      req.body.studentRollNumber ||
+        req.body.rollNumber ||
+        req.body.student_roll_number ||
+        null,
+    );
+
+    if (effectiveRole === "student" && !studentRollNumber) {
+      return res.status(400).json({
+        success: false,
+        message: "studentRollNumber is required for student role",
+      });
+    }
 
     const existingUser = await User.findOne({ email });
     if (existingUser) {
       return res.status(400).json({ message: "User already exists" });
     }
+    if (effectiveRole === "student") {
+      const existingRollNumber = await User.findOne({
+        role: "student",
+        studentRollNumber,
+      });
+      if (existingRollNumber) {
+        return res.status(400).json({
+          success: false,
+          message: "Student roll number already exists",
+        });
+      }
+    }
 
     const hashedPassword = await bcrypt.hash(password, 10);
-    const user = new User({ email, password: hashedPassword, role, name });
+    const user = new User({
+      email,
+      password: hashedPassword,
+      role,
+      name,
+      studentRollNumber,
+    });
     await user.save();
+    await syncRoleProfileForUser(user);
 
     const token = generateToken(user._id, user.role);
     user.currentToken = token;
@@ -36,6 +76,7 @@ const register = async (req, res, next) => {
         email: user.email,
         role: user.role,
         name: user.name,
+        studentRollNumber: user.studentRollNumber || null,
       },
     });
   } catch (error) {
@@ -45,9 +86,23 @@ const register = async (req, res, next) => {
 
 const login = async (req, res, next) => {
   try {
-    const { email, password } = req.body;
+    const { password } = req.body;
+    const email = normalizeEmail(req.body.email);
+    const studentRollNumber = normalizeRollNumber(
+      req.body.studentRollNumber || req.body.rollNumber || req.body.student_roll_number,
+    );
 
-    const user = await User.findOne({ email });
+    if (!email && !studentRollNumber) {
+      return res.status(400).json({
+        success: false,
+        message: "email or studentRollNumber is required",
+      });
+    }
+
+    const query = email
+      ? { email }
+      : { role: "student", studentRollNumber };
+    const user = await User.findOne(query);
     if (!user) {
       return res.status(400).json({ message: "Invalid credentials" });
     }
@@ -73,6 +128,7 @@ const login = async (req, res, next) => {
         email: user.email,
         role: user.role,
         name: user.name,
+        studentRollNumber: user.studentRollNumber || null,
       },
     });
   } catch (error) {
@@ -113,9 +169,10 @@ const refresh = async (req, res, next) => {
     }
 
     if (!userData.currentToken || userData.currentToken !== token) {
-      return res
-        .status(401)
-        .json({ success: false, message: "Session expired. Please login again." });
+      return res.status(401).json({
+        success: false,
+        message: "Session expired. Please login again.",
+      });
     }
 
     res.status(200).json({
@@ -126,6 +183,7 @@ const refresh = async (req, res, next) => {
         email: userData.email,
         role: userData.role,
         name: userData.name,
+        studentRollNumber: userData.studentRollNumber || null,
       },
     });
   } catch (error) {
@@ -179,7 +237,9 @@ const changePassword = async (req, res, next) => {
 
     const user = await User.findById(req.user.id);
     if (!user) {
-      return res.status(404).json({ success: false, message: "User not found" });
+      return res
+        .status(404)
+        .json({ success: false, message: "User not found" });
     }
 
     const isMatch = await bcrypt.compare(currentPassword, user.password);
@@ -214,7 +274,7 @@ const changePassword = async (req, res, next) => {
 
 const forgotPassword = async (req, res, next) => {
   try {
-    const { email } = req.body;
+    const email = normalizeEmail(req.body.email);
 
     if (!email) {
       return res
@@ -256,7 +316,8 @@ const forgotPassword = async (req, res, next) => {
 
 const resetPassword = async (req, res, next) => {
   try {
-    const { email, otp, newPassword } = req.body;
+    const { otp, newPassword } = req.body;
+    const email = normalizeEmail(req.body.email);
 
     if (!email || !otp || !newPassword) {
       return res.status(400).json({
@@ -272,7 +333,10 @@ const resetPassword = async (req, res, next) => {
       });
     }
 
-    const otpHash = crypto.createHash("sha256").update(String(otp)).digest("hex");
+    const otpHash = crypto
+      .createHash("sha256")
+      .update(String(otp))
+      .digest("hex");
 
     const user = await User.findOne({
       email,
@@ -304,7 +368,8 @@ const resetPassword = async (req, res, next) => {
 
 const verifyOtp = async (req, res, next) => {
   try {
-    const { email, otp } = req.body;
+    const { otp } = req.body;
+    const email = normalizeEmail(req.body.email);
 
     if (!email || !otp) {
       return res.status(400).json({
@@ -313,7 +378,10 @@ const verifyOtp = async (req, res, next) => {
       });
     }
 
-    const otpHash = crypto.createHash("sha256").update(String(otp)).digest("hex");
+    const otpHash = crypto
+      .createHash("sha256")
+      .update(String(otp))
+      .digest("hex");
 
     const user = await User.findOne({
       email,

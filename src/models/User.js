@@ -1,4 +1,4 @@
-const mongoose = require('mongoose');
+const mongoose = require("mongoose");
 
 const userSchema = new mongoose.Schema(
   {
@@ -21,15 +21,41 @@ const userSchema = new mongoose.Schema(
     },
     role: {
       type: String,
-      enum: ['student', 'faculty', 'admin', 'hr'],
-      default: 'student',
+      enum: ["student", "faculty", "admin", "hr"],
+      default: "student",
+    },
+    studentRollNumber: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: null,
     },
     currentToken: {
       type: String,
       default: null,
     },
+    resetPasswordToken: {
+      type: String,
+      default: null,
+    },
+    resetPasswordExpires: {
+      type: Date,
+      default: null,
+    },
   },
-  { timestamps: true }
+  { timestamps: true },
 );
 
-module.exports = mongoose.model('User', userSchema);
+// Student roll number must be unique only for student users.
+userSchema.index(
+  { studentRollNumber: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      role: "student",
+      studentRollNumber: { $type: "string" },
+    },
+  },
+);
+
+module.exports = mongoose.model("User", userSchema);

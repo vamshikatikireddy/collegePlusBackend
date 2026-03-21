@@ -10,13 +10,10 @@ const { syncRoleProfileForUser } = require("../utils/roleProfileSync");
 
 const normalizeRollNumber = (value) =>
   value ? String(value).trim().toUpperCase() : null;
-const normalizeEmail = (value) =>
-  value ? String(value).trim().toLowerCase() : null;
 
 const register = async (req, res, next) => {
   try {
-    const { password, role, name } = req.body;
-    const email = normalizeEmail(req.body.email);
+    const { email, password, role, name } = req.body;
     const effectiveRole = role || "student";
     const studentRollNumber = normalizeRollNumber(
       req.body.studentRollNumber ||
@@ -58,11 +55,12 @@ const register = async (req, res, next) => {
       studentRollNumber,
     });
     await user.save();
-    await syncRoleProfileForUser(user);
 
     const token = generateToken(user._id, user.role);
     user.currentToken = token;
     await user.save();
+    await syncRoleProfileForUser(user);
+
     res.cookie("token", token, cookieOptions);
 
     res.status(201).json({
@@ -86,10 +84,11 @@ const register = async (req, res, next) => {
 
 const login = async (req, res, next) => {
   try {
-    const { password } = req.body;
-    const email = normalizeEmail(req.body.email);
+    const { email, password } = req.body;
     const studentRollNumber = normalizeRollNumber(
-      req.body.studentRollNumber || req.body.rollNumber || req.body.student_roll_number,
+      req.body.studentRollNumber ||
+        req.body.rollNumber ||
+        req.body.student_roll_number,
     );
 
     if (!email && !studentRollNumber) {
@@ -99,9 +98,7 @@ const login = async (req, res, next) => {
       });
     }
 
-    const query = email
-      ? { email }
-      : { role: "student", studentRollNumber };
+    const query = email ? { email } : { role: "student", studentRollNumber };
     const user = await User.findOne(query);
     if (!user) {
       return res.status(400).json({ message: "Invalid credentials" });
@@ -274,7 +271,7 @@ const changePassword = async (req, res, next) => {
 
 const forgotPassword = async (req, res, next) => {
   try {
-    const email = normalizeEmail(req.body.email);
+    const { email } = req.body;
 
     if (!email) {
       return res
@@ -316,8 +313,7 @@ const forgotPassword = async (req, res, next) => {
 
 const resetPassword = async (req, res, next) => {
   try {
-    const { otp, newPassword } = req.body;
-    const email = normalizeEmail(req.body.email);
+    const { email, otp, newPassword } = req.body;
 
     if (!email || !otp || !newPassword) {
       return res.status(400).json({
@@ -368,8 +364,7 @@ const resetPassword = async (req, res, next) => {
 
 const verifyOtp = async (req, res, next) => {
   try {
-    const { otp } = req.body;
-    const email = normalizeEmail(req.body.email);
+    const { email, otp } = req.body;
 
     if (!email || !otp) {
       return res.status(400).json({
